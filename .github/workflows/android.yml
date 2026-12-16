@@ -40,8 +40,7 @@ jobs:
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
       - name: Extract project
-        run: |
-          unzip DELIVERY_MASTER_Mobile_APK_Source_0.2.0.zip
+        run: unzip DELIVERY_MASTER_Mobile_APK_Source_0.3.0_50m_alert.zip
 
       - name: Build APK
         run: |
