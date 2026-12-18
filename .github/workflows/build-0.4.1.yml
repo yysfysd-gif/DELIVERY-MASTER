@@ -29,7 +29,9 @@ jobs:
       - name: Build APK
         env:
           KAKAO_NATIVE_APP_KEY: ${{ secrets.KAKAO_NATIVE_APP_KEY }}
-        run: gradle -p DELIVERY_MASTER testDebugUnitTest assembleDebug
+        run:    
+          sed -i '/^dependencies {/a\    implementation("androidx.constraintlayout:constraintlayout:2.2.1")\n    implementation("androidx.appcompat:appcompat:1.7.0")\n    implementation("androidx.recyclerview:recyclerview:1.3.2")\n    implementation("androidx.viewpager2:viewpager2:1.1.0")' DELIVERY_MASTER/app/build.gradle.kts
+          gradle -p DELIVERY_MASTER testDebugUnitTest assembleDebug
 
       - name: Kakao key hash
         run: |
