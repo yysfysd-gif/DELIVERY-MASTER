@@ -1,0 +1,103 @@
+name: DELIVERY MASTER 0.4.9 FIXED SIGNING
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Extract source
+        run: unzip -o DELIVERY_MASTER_0.4.9.zip
+      - name: Prepare Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - name: Build and test
+        env:
+          KAKAO_NATIVE_APP_KEY: ${{ secrets.KAKAO_NATIVE_APP_KEY }}
+        run: |
+          test -n "$KAKAO_NATIVE_APP_KEY"
+          gradle -p DELIVERY_MASTER testDebugUnitTest assembleDebug
+      - name: Sign APK with permanent key
+        env:
+          DM_SIGNING_BUNDLE: ${{ secrets.DM_SIGNING_BUNDLE }}
+          EXPECTED_KAKAO_HASH: 'DIdMJ6rE3/zY7Pbd4F+8AN2/ZwI='
+        run: |
+          python3 - <<'PY'
+          import os, base64, json, tempfile, pathlib, subprocess, re, binascii
+          os.umask(0o077)
+          encoded = os.environ.pop('DM_SIGNING_BUNDLE', '').strip()
+          if not encoded:
+              raise SystemExit('DM_SIGNING_BUNDLE repository secret missing')
+          try:
+              bundle = json.loads(base64.b64decode(encoded, validate=True))
+              key_bytes = base64.b64decode(bundle['keystore'], validate=True)
+              password = bundle['password']
+          except (ValueError, KeyError, TypeError, binascii.Error):
+              raise SystemExit('Invalid signing bundle format')
+          print('::add-mask::' + password, flush=True)
+          artifact = pathlib.Path('artifact')
+          artifact.mkdir(exist_ok=True)
+          output = artifact / 'DELIVERY_MASTER_0.4.9.apk'
+          sdk = pathlib.Path(os.environ['ANDROID_HOME']) / 'build-tools' / '35.0.0'
+          source = 'DELIVERY_MASTER/app/build/outputs/apk/debug/app-debug.apk'
+          with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as temp:
+              key = pathlib.Path(temp) / 'deliverymaster.p12'
+              key.write_bytes(key_bytes)
+              env = dict(os.environ, DM_SIGNING_PASSWORD=password)
+              subprocess.run([str(sdk / 'apksigner'), 'sign', '--ks', str(key),
+                              '--ks-type', 'PKCS12', '--ks-key-alias', 'deliverymaster',
+                              '--ks-pass', 'env:DM_SIGNING_PASSWORD', '--key-pass', 'env:DM_SIGNING_PASSWORD',
+                              '--out', str(output), source], env=env, check=True)
+          result = subprocess.check_output([str(sdk / 'apksigner'), 'verify', '--print-certs', str(output)], text=True)
+          digests = re.findall(r'^Signer #\d+ certificate SHA-1 digest: ([0-9a-fA-F]{40})\s*$', result, re.M)
+          if len(digests) != 1:
+              raise SystemExit('Expected one signing certificate')
+          kakao_hash = base64.b64encode(bytes.fromhex(digests[0])).decode()
+          if kakao_hash != os.environ['EXPECTED_KAKAO_HASH']:
+              raise SystemExit('Signing certificate mismatch; refusing to publish APK')
+          print('Verified permanent Kakao key hash: ' + kakao_hash)
+          (artifact / 'kakao-key-hash.txt').write_text(kakao_hash + '\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DELIVERY-MASTER-0.4.9-FIXED
+          if-no-files-found: error
+          path: artifact/
+  publish:
+    name: Publish verified APK install link
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: DELIVERY-MASTER-0.4.9-FIXED
+          path: verified
+      - name: Create public APK release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          cp verified/DELIVERY_MASTER_0.4.9.apk release/DELIVERY_MASTER.apk
+          tag=v0.4.9
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets > existing.json 2>/dev/null; then
+            jq -e '(.isDraft == false) and any(.assets[]; .name == "DELIVERY_MASTER.apk")' existing.json >/dev/null
+            echo "Release already published. No existing APK overwritten."
+          else
+            gh release create "$tag" release/DELIVERY_MASTER.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "DELIVERY MASTER 0.4.9" --notes "Test build: work-linked 50m monitoring, monthly income calendar and offer fee fallback. Install the APK directly without extracting an archive." --latest
+          fi
+          echo "APK: https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/DELIVERY_MASTER.apk" >> "$GITHUB_STEP_SUMMARY"
+          echo "Latest APK: https://github.com/$GITHUB_REPOSITORY/releases/latest/download/DELIVERY_MASTER.apk" >> "$GITHUB_STEP_SUMMARY"
