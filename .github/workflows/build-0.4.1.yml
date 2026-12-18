@@ -1,0 +1,40 @@
+name: DELIVERY MASTER 0.4.1
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Extract source
+        run: unzip -o DELIVERY_MASTER_0.4.1_kakao_sdk.zip
+
+      - name: Prepare Android SDK
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Build APK
+        env:
+          KAKAO_NATIVE_APP_KEY: ${{ secrets.KAKAO_NATIVE_APP_KEY }}
+        run: gradle -p DELIVERY_MASTER testDebugUnitTest assembleDebug
+
+      - name: Kakao key hash
+        run: |
+          set -o pipefail
+          keytool -exportcert -alias androiddebugkey -keystore ~/.android/debug.keystore -storepass android | openssl sha1 -binary | openssl base64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DELIVERY-MASTER-0.4.1
+          path: DELIVERY_MASTER/app/build/outputs/apk/debug/app-debug.apk
